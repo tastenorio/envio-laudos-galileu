@@ -5,9 +5,11 @@ Percorre "Ocorrências em Andamento" no Painel do Perito. Em cada ocorrência:
   2. lê o laudo pendente no sistema (ex.: 0118443.1/2026/PO) e procura o PDF
      correspondente (118443-2026_assinado.pdf) nas pastas configuradas (e subpastas);
   3. confere a capa do PDF com os dados do caso e se o PDF tem assinatura digital;
-  4. se tudo bater (e no modo de envio): Editar laudo -> Anexar Documento Gerado ->
+  4. revisa a descrição do material (laudo x requisição x fotos) com o Gemini, se houver chave;
+  5. se tudo bater (e no modo de envio): Editar laudo -> Anexar Documento Gerado ->
      Salvar Documento -> Assinar -> Sim.
-Divergências não são enviadas: ficam no relatório do final (tela e planilha CSV).
+Divergências na capa não são enviadas: ficam no relatório do final (tela e planilha CSV).
+Divergências no material ficam guardadas e, no final, o perito confirma ou rejeita cada envio.
 
 O login é sempre feito pelo próprio perito na janela que o programa abre; o programa
 não lê nem guarda a senha.
@@ -17,10 +19,12 @@ Uso (normalmente pelo arquivo "Enviar laudos ao Galileu.bat"):
   python enviar_laudos_galileu.py --enviar --confirmar # envia, perguntando antes de cada laudo
   python enviar_laudos_galileu.py --enviar             # envia tudo o que estiver conferido
   python enviar_laudos_galileu.py --configurar         # escolhe as pastas dos laudos
+  python enviar_laudos_galileu.py --configurar-ia      # informa a chave do Gemini
   python enviar_laudos_galileu.py --pasta "C:\\Laudos"   # usa esta pasta só nesta execução
 """
 import argparse
 import csv
+import getpass
 import json
 import os
 import re
@@ -39,6 +43,8 @@ from playwright.sync_api import Error as PWError  # noqa: E402
 from playwright.sync_api import TimeoutError as PWTimeout  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 
+import revisao_material as rm  # noqa: E402
+
 URL_PAINEL = "https://galileu.ssp.ma.gov.br/pages/cruds/pericia/moduloPerito.faces"
 BASE_LOCAL = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "galileu-automacao"
 PERFIL = BASE_LOCAL / "perfil-edge"
@@ -52,7 +58,11 @@ LIMIAR_SIMILARIDADE = 0.6
 
 # ----------------------------------------------------------------------------- configuração
 def perguntar(msg):
-    return input(msg).replace("\ufeff", "").strip()
+    try:
+        return input(msg).replace("\ufeff", "").strip()
+    except EOFError:  # sem teclado (execu\u00e7\u00e3o autom\u00e1tica): resposta vazia = "n\u00e3o"
+        print()
+        return ""
 
 
 def ler_config():
@@ -138,6 +148,50 @@ def configurar():
             return cfg
 
 
+def chave_gemini(cfg=None):
+    return os.environ.get("GEMINI_API_KEY") or (cfg or ler_config()).get("gemini_chave", "")
+
+
+def configurar_ia():
+    cfg = ler_config()
+    print("\n=========== REVISÃO DO MATERIAL (GEMINI) ===========")
+    print("Compara a descrição do material do laudo com a requisição e com as fotos do laudo.")
+    print("Precisa de uma chave da API do Gemini (gratuita em https://aistudio.google.com/apikey).")
+    print("A chave fica guardada só neste computador, na pasta do seu usuário do Windows.\n")
+    print("Situação atual:", "chave configurada" if chave_gemini(cfg) else "SEM chave (revisão do material desligada)")
+    print("Modelo:", cfg.get("gemini_modelo") or rm.MODELO_PADRAO)
+    print("\n  C - Informar/trocar a chave")
+    print("  M - Trocar o modelo do Gemini")
+    print("  R - Remover a chave (desliga a revisão do material)")
+    print("  S - Sair")
+    op = perguntar("\nEscolha: ").upper()
+    if op == "C":
+        chave = getpass.getpass("Cole a chave e tecle Enter (ela não aparece na tela): ").replace("﻿", "").strip()
+        if not chave:
+            print("Nada alterado.")
+            return
+        print("Testando a chave...")
+        try:
+            from google import genai
+            genai.Client(api_key=chave).models.get(model=cfg.get("gemini_modelo") or rm.MODELO_PADRAO)
+            print("Chave válida.")
+        except Exception as e:
+            print(f"ATENÇÃO: o teste falhou ({str(e).splitlines()[0][:150]}).")
+            if perguntar("Guardar a chave mesmo assim? [s/N] ").lower() not in ("s", "sim"):
+                return
+        cfg["gemini_chave"] = chave
+    elif op == "M":
+        modelo = perguntar(f"Nome do modelo (Enter = {rm.MODELO_PADRAO}): ")
+        cfg["gemini_modelo"] = modelo or rm.MODELO_PADRAO
+    elif op == "R":
+        cfg.pop("gemini_chave", None)
+        print("Chave removida.")
+    else:
+        return
+    salvar_config(cfg)
+    print("Configuração salva.")
+
+
 # ----------------------------------------------------------------------------- texto
 def normalizar(s):
     s = (s or "").replace("º", "o").replace("ª", "a").replace("°", "o")
@@ -169,17 +223,25 @@ def numeros(s):
 PADRAO_ARQUIVO = re.compile(r"^(\d+)-(\d{4})(?:[\s_-]*assinado)?\.pdf$", re.I)
 
 
-def indexar_pdfs(pastas):
-    """{(numero, ano): [Path]} e {numero: [Path]} (este para apontar erro de ano no nome)."""
-    por_chave, por_numero = {}, {}
-    for pasta in pastas:
-        for pdf in Path(pasta).rglob("*.pdf"):
-            m = PADRAO_ARQUIVO.match(pdf.name)
-            if not m:
-                continue  # erratas, ofícios e outros documentos ficam de fora
-            por_chave.setdefault((int(m.group(1)), m.group(2)), []).append(pdf)
-            por_numero.setdefault(int(m.group(1)), []).append(pdf)
-    return por_chave, por_numero
+def varrer(pastas):
+    """Uma passada pelas pastas. Devolve:
+    {(numero, ano): [PDF]}, {numero: [PDF]} (para apontar erro de ano no nome) e
+    {ocorrência: [pasta do caso]} (pastas cujo nome começa com o nº da ocorrência, ex.: '145705')."""
+    por_chave, por_numero, pastas_caso = {}, {}, {}
+    for raiz in pastas:
+        for dirpath, dirnames, filenames in os.walk(raiz):
+            d = Path(dirpath)
+            m = re.match(r"^(\d{5,7})(?!\d)", d.name)
+            if m:
+                pastas_caso.setdefault(m.group(1), []).append(d)
+            for nome in filenames:
+                m = PADRAO_ARQUIVO.match(nome)
+                if not m:
+                    continue  # erratas, ofícios e outros documentos ficam de fora
+                pdf = d / nome
+                por_chave.setdefault((int(m.group(1)), m.group(2)), []).append(pdf)
+                por_numero.setdefault(int(m.group(1)), []).append(pdf)
+    return por_chave, por_numero, pastas_caso
 
 
 def assinado_digitalmente(pdf):
@@ -357,7 +419,9 @@ def widget(page, nome):
     return page.evaluate("(w) => PF(w).jq[0].id", nome)
 
 
-def ler_dados_solicitacao(page, ri):
+def ler_dados_solicitacao(page, ri, baixar_em=None):
+    """Dados do documento requisitante e o texto de "Evidências/Vestígios" (material cadastrado no Galileu).
+    Com baixar_em, baixa também o PDF da requisição (botão PDF da janela) e devolve o caminho."""
     botao_linha(page, ri, "cmdInformacaoSolicitacao").click()
     esperar_ajax(page)
     dados = page.evaluate("""() => {
@@ -366,11 +430,31 @@ def ler_dados_solicitacao(page, ri):
         const k = l.innerText.trim(), v = l.nextElementSibling;
         if (k && v && !(k in out)) out[k] = v.innerText.trim();
       });
-      PF('modalDadosSolicitacaoDlg').hide();
+      const txt = d.innerText, i = txt.indexOf('Evidências/Vestígios');
+      if (i >= 0) {
+        const fim = txt.indexOf('Dados da ocorrência', i);
+        out._evidencias = txt.slice(i + 20, fim > 0 ? fim : undefined).replace(/[\\t ]*\\n[\\t ]*/g, '\\n')
+                             .replace(/\\n{2,}/g, '\\n').trim().slice(0, 4000);
+      }
       return out;
     }""")
+    arquivo = None
+    if baixar_em is not None:
+        botao = page.locator('[id="cmdVisualizarOficio"]')
+        if botao.count() and botao.first.is_visible():
+            try:
+                with page.expect_download(timeout=60000) as dl:
+                    botao.first.click()
+                d = dl.value
+                baixar_em.mkdir(parents=True, exist_ok=True)
+                arquivo = baixar_em / (d.suggested_filename or "requisicao.pdf")
+                d.save_as(str(arquivo))
+            except (PWTimeout, PWError) as e:
+                print(f"      (não consegui baixar a requisição do Galileu: {str(e).splitlines()[0][:120]})")
+                arquivo = None
+    page.evaluate("() => PF('modalDadosSolicitacaoDlg').hide()")
     esperar_ajax(page, 0.3)
-    return dados
+    return dados, arquivo
 
 
 JS_LAUDOS = """(t) => {
@@ -432,10 +516,40 @@ def enviar_e_assinar(page, laudo_ri, pdf):
 
 
 # ----------------------------------------------------------------------------- fluxo
-def processar(page, linha, pdfs, pdfs_por_numero, args):
-    """Devolve (situação, detalhe, laudo, pdf)."""
+
+
+PASTA_REQUISICOES = BASE_LOCAL / "requisicoes-baixadas"
+
+
+def requisicoes_locais(linha, pastas_caso):
+    reqs = []
+    for pasta in pastas_caso.get(linha["ocorrencia"], []):
+        reqs += rm.requisicoes_na_pasta(pasta, PADRAO_ARQUIVO)
+    return reqs
+
+
+def revisar_material(pdf, reqs, origem, evidencias, revisor):
+    """Devolve o dict do Gemini (ou None se a revisão estiver desligada)."""
+    if revisor is None:
+        return None
+    try:
+        r = revisor.revisar(pdf, reqs, evidencias)
+    except RuntimeError as e:
+        return {"resultado": "INCONCLUSIVO", "divergencias": [], "observacao": str(e), "requisicao": "",
+                "arquivos_requisicao": [str(x) for x in reqs]}
+    if not reqs:
+        r["resultado"] = "INCONCLUSIVO" if r["resultado"] == "CONFERE" else r["resultado"]
+        r["observacao"] = ("requisição não encontrada (nem na pasta do caso nem no Galileu); "
+                           + (r.get("observacao") or "")).strip("; ")
+    r["arquivos_requisicao"] = [str(x) for x in reqs]
+    r["requisicao"] = "; ".join(Path(x).name for x in reqs) + (f" ({origem})" if origem else "")
+    return r
+
+
+def processar(page, linha, pdfs, pdfs_por_numero, pastas_caso, revisor, args):
+    """Devolve (situação, detalhe, laudo, pdf, material)."""
     ir_para_linha(page, linha)
-    sol = ler_dados_solicitacao(page, linha["ri"])
+    sol, _ = ler_dados_solicitacao(page, linha["ri"])
     caso = {
         "ocorrencia": linha["ocorrencia"],
         "envolvido": linha["envolvido"],
@@ -449,15 +563,15 @@ def processar(page, linha, pdfs, pdfs_por_numero, args):
     esperar_ajax(page)
     laudos = [l for l in ler_laudos(page) if l["tipo"].upper() == "LAUDO"]
     if not laudos:
-        return "SEM LAUDO NO SISTEMA", "nenhum laudo gerado no Galileu (use \"Incluir Laudo\" manualmente)", "", ""
+        return "SEM LAUDO NO SISTEMA", "nenhum laudo gerado no Galileu (use \"Incluir Laudo\" manualmente)", "", "", None
     pendentes = [l for l in laudos if "PENDENTE" in l["situacao"].upper()]
     if not pendentes:
         situacoes = ", ".join(f"{l['numero']} ({l['situacao']})" for l in laudos)
-        return "JÁ ASSINADO", situacoes, laudos[0]["numero"], ""
+        return "JÁ ASSINADO", situacoes, laudos[0]["numero"], "", None
     laudo = pendentes[-1]
     num = numero_laudo_sistema(laudo["numero"])
     if not num:
-        return "DIVERGÊNCIA", f"número do laudo ilegível no sistema: {laudo['numero']}", laudo["numero"], ""
+        return "DIVERGÊNCIA", f"número do laudo ilegível no sistema: {laudo['numero']}", laudo["numero"], "", None
     laudo_sis, numero, ano = num
 
     candidatos = pdfs.get((numero, ano))
@@ -465,31 +579,115 @@ def processar(page, linha, pdfs, pdfs_por_numero, args):
         outros = pdfs_por_numero.get(numero)
         if outros:
             return ("DIVERGÊNCIA", "PDF com ano diferente no nome: " + ", ".join(p.name for p in outros),
-                    laudo["numero"], str(outros[0]))
+                    laudo["numero"], str(outros[0]), None)
         return ("SEM PDF", f"{numero}-{ano}_assinado.pdf não foi encontrado nas pastas configuradas",
-                laudo["numero"], "")
+                laudo["numero"], "", None)
     pdf = escolher_pdf(candidatos)
     if pdf is None:
         return ("SEM ASSINATURA", "PDF encontrado, mas sem assinatura digital: " + ", ".join(p.name for p in candidatos),
-                laudo["numero"], str(candidatos[0]))
+                laudo["numero"], str(candidatos[0]), None)
 
     erros = conferir(caso, laudo_sis, ler_capa(pdf))
     if erros:
-        return "DIVERGÊNCIA", "; ".join(erros), laudo["numero"], str(pdf)
+        return "DIVERGÊNCIA", "; ".join(erros), laudo["numero"], str(pdf), None
+
+    material = None
+    if revisor:
+        # requisição: pasta do caso; senão, a já baixada antes; senão, baixa agora do Galileu
+        reqs, origem_req = requisicoes_locais(linha, pastas_caso), "pasta do caso"
+        cache = PASTA_REQUISICOES / linha["ocorrencia"]
+        if not reqs and cache.is_dir():
+            reqs, origem_req = sorted(cache.glob("*.pdf")), "Galileu"
+        if not reqs:
+            ir_para_linha(page, linha)
+            _, baixado = ler_dados_solicitacao(page, linha["ri"], baixar_em=cache)
+            reqs, origem_req = ([baixado], "Galileu") if baixado else ([], "")
+            botao_linha(page, linha["ri"], "cmdLaudo").click()  # volta à janela do laudo para o envio
+            esperar_ajax(page)
+        material = revisar_material(pdf, reqs, origem_req, sol.get("_evidencias", ""), revisor)
+    if material and material["resultado"] != "CONFERE":
+        if not args.enviar:
+            return "REVISAR MATERIAL", rm.resumo(material), laudo["numero"], str(pdf), material
+        return ("AGUARDANDO REVISÃO", "material com divergência; você decide no final: " + rm.resumo(material),
+                laudo["numero"], str(pdf), material)
+    obs = " Material confere." if material else ""
     if not args.enviar:
-        return "CONFERIDO", "dados conferem; não enviado (modo de conferência)", laudo["numero"], str(pdf)
+        return "CONFERIDO", "dados conferem; não enviado (modo de conferência)." + obs, laudo["numero"], str(pdf), material
 
     if args.confirmar:
         r = perguntar(f"\n   Enviar e assinar {pdf.name} no laudo {laudo['numero']} (ocorrência {linha['ocorrencia']})? [s/N] ")
-        if r.strip().lower() not in ("s", "sim"):
-            return "PULADO", "você escolheu não enviar", laudo["numero"], str(pdf)
+        if r.lower() not in ("s", "sim"):
+            return "PULADO", "você escolheu não enviar", laudo["numero"], str(pdf), material
 
+    sit, det = enviar_e_conferir(page, laudo, pdf)
+    return sit, det + obs, laudo["numero"], str(pdf), material
+
+
+def enviar_e_conferir(page, laudo, pdf):
     enviar_e_assinar(page, laudo["ri"], pdf)
     depois = {l["numero"]: l for l in ler_laudos(page)}.get(laudo["numero"])
     if depois and "PENDENTE" in depois["situacao"].upper():
-        return ("VERIFICAR", f"enviado, mas a situação continua \"{depois['situacao']}\"; confira no Galileu",
-                laudo["numero"], str(pdf))
-    return "ENVIADO", f"anexado e assinado ({depois['situacao'] if depois else 'situação não lida'})", laudo["numero"], str(pdf)
+        return "VERIFICAR", f"enviado, mas a situação continua \"{depois['situacao']}\"; confira no Galileu"
+    return "ENVIADO", f"anexado e assinado ({depois['situacao'] if depois else 'situação não lida'})"
+
+
+def mostrar_material(r, mat):
+    print("\n" + "-" * 78)
+    print(f"Ocorrência {r['ocorrencia']} | laudo {r['laudo']} | {Path(r['pdf']).name}")
+    print(f"  Resultado da revisão: {mat['resultado']}")
+    print(f"  Requisição diz : {mat.get('material_requisicao') or '-'}")
+    print(f"  Laudo diz      : {mat.get('material_laudo') or '-'}")
+    print(f"  Fotos mostram  : {mat.get('material_foto') or '-'}")
+    for d in mat.get("divergencias", []):
+        print(f"  * [{d.get('tipo', '?')}] {d.get('descricao', '')}")
+    if mat.get("observacao"):
+        print(f"  Obs.: {mat['observacao']}")
+    if mat.get("requisicao"):
+        print(f"  Requisição usada: {mat['requisicao']}")
+
+
+def revisao_final(page, resultados):
+    """No fim do envio: o perito confirma ou rejeita cada laudo com divergência no material."""
+    aguardando = [r for r in resultados if r["situacao"] == "AGUARDANDO REVISÃO"]
+    if not aguardando:
+        return
+    print("\n" + "=" * 78)
+    print(f" REVISÃO DO MATERIAL: {len(aguardando)} laudo(s) aguardando a sua decisão")
+    print(" (lembre que a autoridade pode ter usado o nome errado, ex.: \"cartucho\" por \"estojo\")")
+    print("=" * 78)
+    for r in aguardando:
+        mat = r["_material"]
+        mostrar_material(r, mat)
+        while True:
+            op = perguntar("\n  [E] enviar e assinar   [R] rejeitar (não envia)   [A] abrir laudo e requisição: ").upper()
+            if op == "A":
+                for a in [r["pdf"]] + mat.get("arquivos_requisicao", []):
+                    if Path(a).exists():
+                        os.startfile(a)
+                continue
+            if op in ("E", "R"):
+                break
+        if op == "R":
+            r["situacao"], r["detalhe"] = "REJEITADO NA REVISÃO", "não enviado por decisão do perito: " + rm.resumo(mat)
+            print("  -> rejeitado; não foi enviado.")
+            continue
+        try:
+            linhas = listar_ocorrencias(page)
+            linha = next((l for l in linhas if l["ocorrencia"] == r["ocorrencia"]), None)
+            if linha is None:
+                raise RuntimeError("a ocorrência não está mais em \"Ocorrências em Andamento\"")
+            ir_para_linha(page, linha)
+            botao_linha(page, linha["ri"], "cmdLaudo").click()
+            esperar_ajax(page)
+            laudo = next((l for l in ler_laudos(page) if l["numero"] == r["laudo"]), None)
+            if laudo is None or "PENDENTE" not in laudo["situacao"].upper():
+                raise RuntimeError("o laudo não está mais pendente de assinatura")
+            sit, det = enviar_e_conferir(page, laudo, Path(r["pdf"]))
+            r["situacao"] = sit
+            r["detalhe"] = det + " (confirmado na revisão do material)"
+        except (PWTimeout, RuntimeError) as e:
+            r["situacao"], r["detalhe"] = "ERRO", "na revisão final: " + str(e).splitlines()[0][:250]
+        print(f"  -> {r['situacao']}: {r['detalhe']}")
 
 
 def pasta_relatorios():
@@ -510,7 +708,7 @@ def abrir_navegador(p):
     try:
         return p.chromium.launch_persistent_context(
             str(PERFIL), channel="msedge", headless=False, no_viewport=True,
-            args=["--start-maximized"], accept_downloads=False)
+            args=["--start-maximized"], accept_downloads=True)
     except PWError as e:
         msg = str(e)
         if "ProcessSingleton" in msg or "already in use" in msg or "lock" in msg.lower():
@@ -524,6 +722,8 @@ def main():
     ap.add_argument("--enviar", action="store_true", help="anexa, salva e assina (sem isto, só confere)")
     ap.add_argument("--confirmar", action="store_true", help="pergunta antes de enviar cada laudo")
     ap.add_argument("--configurar", action="store_true", help="escolhe as pastas onde ficam os laudos assinados")
+    ap.add_argument("--configurar-ia", action="store_true", help="informa a chave do Gemini (revisão do material)")
+    ap.add_argument("--sem-revisao", action="store_true", help="não faz a revisão do material nesta execução")
     ap.add_argument("--pasta", type=Path, action="append",
                     help="pasta com os laudos assinados, só nesta execução (pode repetir)")
     args = ap.parse_args()
@@ -531,8 +731,12 @@ def main():
     if args.configurar:
         configurar()
         return
+    if args.configurar_ia:
+        configurar_ia()
+        return
 
-    pastas = args.pasta or ler_config()["pastas"]
+    cfg = ler_config()
+    pastas = args.pasta or cfg["pastas"]
     if not pastas:
         print("Antes de começar, informe onde ficam os seus laudos assinados.")
         pastas = configurar()["pastas"]
@@ -545,11 +749,24 @@ def main():
     if not pastas:
         sys.exit("Nenhuma das pastas configuradas existe. Use a opção \"Configurar pastas\".")
 
+    revisor = None
+    chave = chave_gemini(cfg)
+    if args.sem_revisao:
+        print("Revisão do material: DESLIGADA nesta execução.")
+    elif not chave:
+        print("Revisão do material: DESLIGADA (sem chave do Gemini; configure no menu).")
+    else:
+        try:
+            revisor = rm.Revisor(chave, cfg.get("gemini_modelo"))
+            print(f"Revisão do material: LIGADA (Gemini {revisor.modelo}).")
+        except Exception as e:
+            print(f"Revisão do material: DESLIGADA (erro ao iniciar o Gemini: {str(e).splitlines()[0][:120]}).")
+
     print("Procurando os PDFs dos laudos em:")
     for p in pastas:
         print("   ", p)
-    pdfs, pdfs_por_numero = indexar_pdfs(pastas)
-    print(f"Laudos (PDF) encontrados: {len(pdfs)}")
+    pdfs, pdfs_por_numero, pastas_caso = varrer(pastas)
+    print(f"Laudos (PDF) encontrados: {len(pdfs)} | pastas de caso: {len(pastas_caso)}")
     print("Modo:", "ENVIO" + (" com confirmação" if args.confirmar else "") if args.enviar
           else "CONFERÊNCIA (nada será alterado no Galileu)")
 
@@ -563,13 +780,18 @@ def main():
             print(f"\nOcorrências em andamento: {len(linhas)}\n")
             for i, linha in enumerate(linhas, 1):
                 print(f"[{i}/{len(linhas)}] Ocorrência {linha['ocorrencia']} – {linha['documento'][:70]}")
+                material = None
                 try:
-                    sit, det, laudo, pdf = processar(page, linha, pdfs, pdfs_por_numero, args)
+                    sit, det, laudo, pdf, material = processar(
+                        page, linha, pdfs, pdfs_por_numero, pastas_caso, revisor, args)
                 except (PWTimeout, RuntimeError) as e:
                     sit, det, laudo, pdf = "ERRO", str(e).splitlines()[0][:300], "", ""
                 print(f"      {sit}: {det}")
                 resultados.append({"ocorrencia": linha["ocorrencia"], "caso": linha["caso"], "laudo": laudo,
-                                   "situacao": sit, "detalhe": det, "pdf": pdf, "documento": linha["documento"]})
+                                   "situacao": sit, "detalhe": det, "pdf": pdf, "documento": linha["documento"],
+                                   "material": rm.resumo(material), "_material": material})
+            if args.enviar:
+                revisao_final(page, resultados)
         except PWError as e:
             if not resultados and "closed" in str(e).lower():
                 sys.exit("\nA janela do navegador foi fechada antes do fim. Nada foi feito.")
@@ -580,23 +802,24 @@ def main():
             except PWError:
                 pass
 
+    campos = ["ocorrencia", "caso", "laudo", "situacao", "detalhe", "material", "pdf", "documento"]
     arq = pasta_relatorios() / f"envio_{datetime.now():%Y-%m-%d_%Hh%M}.csv"
     with open(arq, "w", newline="", encoding="utf-8-sig") as f:
-        w = csv.DictWriter(f, fieldnames=["ocorrencia", "caso", "laudo", "situacao", "detalhe", "pdf", "documento"],
-                           delimiter=";")
+        w = csv.DictWriter(f, fieldnames=campos, delimiter=";", extrasaction="ignore")
         w.writeheader()
         w.writerows(resultados)
 
     print("\n================ RESUMO ================")
-    for sit in ("ENVIADO", "CONFERIDO", "DIVERGÊNCIA", "SEM ASSINATURA", "VERIFICAR", "ERRO", "SEM PDF",
-                "SEM LAUDO NO SISTEMA", "JÁ ASSINADO", "PULADO"):
+    for sit in ("ENVIADO", "CONFERIDO", "REVISAR MATERIAL", "AGUARDANDO REVISÃO", "REJEITADO NA REVISÃO",
+                "DIVERGÊNCIA", "SEM ASSINATURA", "VERIFICAR", "ERRO", "SEM PDF", "SEM LAUDO NO SISTEMA",
+                "JÁ ASSINADO", "PULADO"):
         grupo = [r for r in resultados if r["situacao"] == sit]
         if grupo:
             print(f"\n{sit} ({len(grupo)}):")
             for r in grupo:
                 print(f"   - ocorrência {r['ocorrencia']} | laudo {r['laudo'] or '-'} | {r['detalhe']}")
     print(f"\nRelatório salvo em: {arq}")
-    if resultados and perguntar("Abrir o relatório agora? [s/N] ").strip().lower() in ("s", "sim"):
+    if resultados and perguntar("Abrir o relatório agora? [s/N] ").lower() in ("s", "sim"):
         os.startfile(arq)
 
 

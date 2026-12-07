@@ -8,12 +8,12 @@ param([switch]$Forcar)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $VersaoPython = '3.12.10'
-$Bibliotecas = @('playwright>=1.49,<2', 'pymupdf>=1.24,<2')
+$Bibliotecas = @('playwright>=1.49,<2', 'pymupdf>=1.24,<2', 'google-genai>=1.0,<3')
 
 $base = Join-Path $env:LOCALAPPDATA 'galileu-automacao'
 $destino = Join-Path $base 'python'
 $py = Join-Path $destino 'python.exe'
-$marca = Join-Path $destino '.pronto'
+$marca = Join-Path $destino '.pronto-v2'
 
 function Etapa($texto) { Write-Host ""; Write-Host ">> $texto" -ForegroundColor Cyan }
 
@@ -62,12 +62,12 @@ try {
     & $py --version
     if ($LASTEXITCODE -ne 0) { throw "O Python baixado não executou." }
 
-    Etapa "Instalando as bibliotecas (playwright e pymupdf; cerca de 70 MB)"
+    Etapa "Instalando as bibliotecas (playwright, pymupdf e google-genai; cerca de 80 MB)"
     & $py -m pip install --disable-pip-version-check --no-warn-script-location --upgrade @Bibliotecas
     if ($LASTEXITCODE -ne 0) { throw "Falha ao instalar as bibliotecas (verifique a internet/proxy)." }
 
     Etapa "Testando"
-    & $py -c "import pymupdf; from playwright.sync_api import sync_playwright; print('   OK')"
+    & $py -c "import pymupdf; from playwright.sync_api import sync_playwright; from google import genai; print('   OK')"
     if ($LASTEXITCODE -ne 0) { throw "As bibliotecas não carregaram." }
 
     Set-Content -Path $marca -Value (Get-Date -Format s) -Encoding ascii

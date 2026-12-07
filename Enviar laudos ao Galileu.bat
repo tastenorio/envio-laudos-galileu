@@ -8,7 +8,7 @@ set "PY=%BASE%\python\python.exe"
 set "APP=%~dp0sistema\enviar_laudos_galileu.py"
 set "INSTALADOR=%~dp0sistema\instalar.ps1"
 
-if exist "%BASE%\python\.pronto" goto menu
+if exist "%BASE%\python\.pronto-v2" goto menu
 powershell -NoProfile -ExecutionPolicy Bypass -File "%INSTALADOR%"
 if errorlevel 1 goto falha_instalacao
 
@@ -22,14 +22,16 @@ echo   1 - Somente conferir (nao altera nada no Galileu)
 echo   2 - Enviar e assinar, perguntando antes de cada laudo
 echo   3 - Enviar e assinar todos os laudos conferidos
 echo   4 - Configurar as pastas dos laudos assinados
-echo   5 - Reinstalar / atualizar o ambiente
+echo   5 - Configurar a revisao do material (chave do Gemini)
+echo   6 - Reinstalar / atualizar o ambiente
 echo   0 - Sair
 echo.
-choice /c 123450 /n /m "Escolha uma opcao: "
+choice /c 1234560 /n /m "Escolha uma opcao: "
 set "OP=%errorlevel%"
 echo.
-if "%OP%"=="6" exit /b 0
-if "%OP%"=="5" goto reinstalar
+if "%OP%"=="7" exit /b 0
+if "%OP%"=="6" goto reinstalar
+if "%OP%"=="5" goto configurar_ia
 if "%OP%"=="4" goto configurar
 if "%OP%"=="3" goto enviar_todos
 if "%OP%"=="2" goto enviar_confirmando
@@ -47,6 +49,10 @@ goto pausa
 :configurar
 "%PY%" "%APP%" --configurar
 goto menu
+
+:configurar_ia
+"%PY%" "%APP%" --configurar-ia
+goto pausa
 
 :reinstalar
 powershell -NoProfile -ExecutionPolicy Bypass -File "%INSTALADOR%" -Forcar

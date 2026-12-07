@@ -13,6 +13,14 @@ Antes de enviar, o programa **confere se o PDF é do caso certo**. Compara a cap
 
 Se algo não bater, o laudo não é enviado e a divergência entra no relatório final.
 
+**Revisão do material (opcional, com Gemini):** o programa compara o item "Descrição do material examinado" do laudo com quatro fontes:
+
+- a requisição, buscada na pasta do caso ou baixada do Galileu;
+- o cadastro de evidências no Galileu;
+- as fotos do Apêndice Fotográfico.
+
+Havendo divergência, inclusive de nome (ex.: a autoridade chamou de "cartucho" o que é "estojo"), o laudo não é enviado na hora. No final, o perito decide se envia ou rejeita. Com a revisão ligada, esses dados são enviados ao Gemini (Google).
+
 O login é sempre feito pelo próprio perito na janela do navegador. **O programa não lê nem guarda senhas.**
 
 ## Como usar
