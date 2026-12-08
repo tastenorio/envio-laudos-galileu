@@ -437,10 +437,22 @@ def listar_ocorrencias(page):
 
 
 def ir_para_linha(page, linha):
+    """Abre a página da tabela onde a ocorrência está AGORA e atualiza linha["ri"]/["pagina"].
+    Depois de um envio a ocorrência assinada sai da lista e as posições das demais mudam;
+    por isso a linha é sempre localizada pelo número da ocorrência, nunca pela posição antiga."""
     abrir_andamento(page)
-    for _ in range(linha["pagina"]):
-        page.locator(f'[id="{TABELA}_paginator_bottom"] .ui-paginator-next').first.click()
+    pagina = 0
+    while True:
+        for l in page.evaluate(JS_LINHAS, TABELA):
+            if l["ocorrencia"] == linha["ocorrencia"]:
+                linha["ri"], linha["pagina"] = l["ri"], pagina
+                return
+        prox = page.locator(f'[id="{TABELA}_paginator_bottom"] .ui-paginator-next')
+        if prox.count() == 0 or "ui-state-disabled" in (prox.first.get_attribute("class") or ""):
+            raise RuntimeError(f"a ocorrência {linha['ocorrencia']} não está mais em \"Ocorrências em Andamento\"")
+        prox.first.click()
         esperar_ajax(page)
+        pagina += 1
 
 
 def botao_linha(page, ri, nome):
@@ -630,7 +642,7 @@ def processar(page, linha, pdfs, pdfs_por_numero, pastas_caso, revisor, args):
                 laudo["numero"], str(candidatos[0]), None)
 
     erros = conferir(caso, laudo_sis, ler_capa(pdf))
-    if erros:
+    if erros and not args.enviar:
         return "DIVERGÊNCIA", "; ".join(erros), laudo["numero"], str(pdf), None
 
     material = None
@@ -647,6 +659,11 @@ def processar(page, linha, pdfs, pdfs_por_numero, pastas_caso, revisor, args):
             botao_linha(page, linha["ri"], "cmdLaudo").click()  # volta à janela do laudo para o envio
             esperar_ajax(page)
         material = revisar_material(pdf, reqs, origem_req, sol.get("_evidencias", ""), revisor)
+    if erros:  # só chega aqui no modo envio: o perito decide no final, vendo a capa e o material
+        material = dict(material or {"resultado": "", "divergencias": []})
+        material["capa"] = erros
+        return ("AGUARDANDO REVISÃO", "divergência na capa; você decide no final: " + "; ".join(erros),
+                laudo["numero"], str(pdf), material)
     if material and material["resultado"] != "CONFERE":
         if not args.enviar:
             return "REVISAR MATERIAL", rm.resumo(material), laudo["numero"], str(pdf), material
@@ -676,6 +693,14 @@ def enviar_e_conferir(page, laudo, pdf):
 def mostrar_material(r, mat):
     print("\n" + "-" * 78)
     print(f"Ocorrência {r['ocorrencia']} | laudo {r['laudo']} | {Path(r['pdf']).name}")
+    if mat.get("capa"):
+        print("  CAPA DO PDF DIFERENTE DO GALILEU:")
+        for e in mat["capa"]:
+            print(f"  ! {e}")
+        if any(e.startswith(("ocorrência", "nº do laudo")) for e in mat["capa"]):
+            print("  ATENÇÃO: confira se este PDF é mesmo o desta ocorrência antes de enviar.")
+    if not mat.get("resultado"):
+        return
     print(f"  Resultado da revisão: {mat['resultado']}")
     print(f"  Requisição diz : {mat.get('material_requisicao') or '-'}")
     print(f"  Laudo diz      : {mat.get('material_laudo') or '-'}")
@@ -694,7 +719,7 @@ def revisao_final(page, resultados):
     if not aguardando:
         return
     print("\n" + "=" * 78)
-    print(f" REVISÃO DO MATERIAL: {len(aguardando)} laudo(s) aguardando a sua decisão")
+    print(f" REVISÃO FINAL: {len(aguardando)} laudo(s) com divergência aguardando a sua decisão")
     print(" (lembre que a autoridade pode ter usado o nome errado, ex.: \"cartucho\" por \"estojo\")")
     print("=" * 78)
     for r in aguardando:
@@ -710,7 +735,7 @@ def revisao_final(page, resultados):
             if op in ("E", "R"):
                 break
         if op == "R":
-            r["situacao"], r["detalhe"] = "REJEITADO NA REVISÃO", "não enviado por decisão do perito: " + rm.resumo(mat)
+            r["situacao"], r["detalhe"] = "REJEITADO NA REVISÃO", "não enviado por decisão do perito: " + r["detalhe"]
             print("  -> rejeitado; não foi enviado.")
             continue
         try:
@@ -726,7 +751,7 @@ def revisao_final(page, resultados):
                 raise RuntimeError("o laudo não está mais pendente de assinatura")
             sit, det = enviar_e_conferir(page, laudo, Path(r["pdf"]))
             r["situacao"] = sit
-            r["detalhe"] = det + " (confirmado na revisão do material)"
+            r["detalhe"] = det + " (confirmado na revisão final: " + r["detalhe"].split("; você decide no final: ", 1)[-1] + ")"
         except (PWTimeout, RuntimeError) as e:
             r["situacao"], r["detalhe"] = "ERRO", "na revisão final: " + str(e).splitlines()[0][:250]
         print(f"  -> {r['situacao']}: {r['detalhe']}")
