@@ -5,7 +5,7 @@ Percorre "Ocorrências em Andamento" no Painel do Perito. Em cada ocorrência:
   2. lê o laudo pendente no sistema (ex.: 0118443.1/2026/PO) e procura o PDF
      correspondente (118443-2026_assinado.pdf) nas pastas configuradas (e subpastas);
   3. confere a capa do PDF com os dados do caso e se o PDF tem assinatura digital;
-  4. revisa a descrição do material (laudo x requisição x fotos) com o Gemini, se houver chave;
+  4. revisa a descrição do material (laudo x requisição x fotos) com o Llama local (Ollama), se instalado;
   5. se tudo bater (e no modo de envio): Editar laudo -> Anexar Documento Gerado ->
      Salvar Documento -> Assinar -> Sim.
 Divergências na capa não são enviadas: ficam no relatório do final (tela e planilha CSV).
@@ -19,12 +19,11 @@ Uso (normalmente pelo arquivo "Enviar laudos ao Galileu.bat"):
   python enviar_laudos_galileu.py --enviar --confirmar # envia, perguntando antes de cada laudo
   python enviar_laudos_galileu.py --enviar             # envia tudo o que estiver conferido
   python enviar_laudos_galileu.py --configurar         # escolhe as pastas dos laudos
-  python enviar_laudos_galileu.py --configurar-ia      # informa a chave do Gemini
+  python enviar_laudos_galileu.py --configurar-ia      # instala/configura o Llama local
   python enviar_laudos_galileu.py --pasta "C:\\Laudos"   # usa esta pasta só nesta execução
 """
 import argparse
 import csv
-import getpass
 import json
 import os
 import re
@@ -148,48 +147,62 @@ def configurar():
             return cfg
 
 
-def chave_gemini(cfg=None):
-    return os.environ.get("GEMINI_API_KEY") or (cfg or ler_config()).get("gemini_chave", "")
+def modelo_llama(cfg):
+    return cfg.get("llama_modelo") or rm.MODELO_PADRAO
+
+
+def situacao_llama(cfg):
+    if not cfg.get("revisao_material", True):
+        return "revisão DESLIGADA (por escolha sua)"
+    if not cfg.get("usar_llama", True):
+        return "revisão LIGADA, por regras; Llama desligado (por escolha sua)"
+    if not rm.iniciar_ollama():
+        return "revisão LIGADA, por regras; Llama não instalado (opcional: tecla I)"
+    if not rm.modelo_instalado(modelo_llama(cfg)):
+        return f"revisão LIGADA, por regras; modelo {modelo_llama(cfg)} não baixado (opcional: tecla I)"
+    return f"revisão LIGADA, por regras + Llama ({modelo_llama(cfg)}) para requisições fora do padrão"
+
+
+def instalar_llama(modelo):
+    script = Path(__file__).with_name("instalar-llama.ps1")
+    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
+                        "-Modelo", modelo])
+    return r.returncode == 0
 
 
 def configurar_ia():
     cfg = ler_config()
-    print("\n=========== REVISÃO DO MATERIAL (GEMINI) ===========")
-    print("Compara a descrição do material do laudo com a requisição e com as fotos do laudo.")
-    print("Precisa de uma chave da API do Gemini (gratuita em https://aistudio.google.com/apikey).")
-    print("A chave fica guardada só neste computador, na pasta do seu usuário do Windows.\n")
-    print("Situação atual:", "chave configurada" if chave_gemini(cfg) else "SEM chave (revisão do material desligada)")
-    print("Modelo:", cfg.get("gemini_modelo") or rm.MODELO_PADRAO)
-    print("\n  C - Informar/trocar a chave")
-    print("  M - Trocar o modelo do Gemini")
-    print("  R - Remover a chave (desliga a revisão do material)")
-    print("  S - Sair")
-    op = perguntar("\nEscolha: ").upper()
-    if op == "C":
-        chave = getpass.getpass("Cole a chave e tecle Enter (ela não aparece na tela): ").replace("﻿", "").strip()
-        if not chave:
-            print("Nada alterado.")
+    for velho in ("gemini_chave", "gemini_modelo"):  # versão 1.1 usava o Gemini (nuvem)
+        cfg.pop(velho, None)
+    while True:
+        print("\n=========== REVISÃO DO MATERIAL (NO PRÓPRIO COMPUTADOR) ===========")
+        print("Compara o material do laudo (tipo, quantidade, calibre) com a requisição e as legendas das fotos.")
+        print("Requisições escaneadas passam por OCR. Tudo roda neste computador: nada é enviado à internet.")
+        print("Opcional: o Llama (Ollama, ~6 GB) lê requisições em formato fora do padrão.\n")
+        print("Situação:", situacao_llama(cfg))
+        print("\n  I - Instalar/atualizar o Llama (Ollama + modelo " + modelo_llama(cfg) + ")")
+        print("  L - Ligar/desligar a revisão do material")
+        print("  U - Usar/não usar o Llama")
+        print("  M - Trocar o modelo do Llama")
+        print("  S - Sair")
+        op = perguntar("\nEscolha: ").upper()
+        if op == "I":
+            instalar_llama(modelo_llama(cfg))
+            cfg["revisao_material"] = cfg["usar_llama"] = True
+        elif op == "L":
+            cfg["revisao_material"] = not cfg.get("revisao_material", True)
+            print("Revisão do material", "LIGADA." if cfg["revisao_material"] else "DESLIGADA.")
+        elif op == "U":
+            cfg["usar_llama"] = not cfg.get("usar_llama", True)
+            print("Llama", "em uso." if cfg["usar_llama"] else "desligado.")
+        elif op == "M":
+            print("Modelos já baixados:", ", ".join(rm.modelos_instalados()) or "(nenhum)")
+            modelo = perguntar(f"Nome do modelo (Enter = {rm.MODELO_PADRAO}): ")
+            cfg["llama_modelo"] = modelo or rm.MODELO_PADRAO
+        else:
+            salvar_config(cfg)
+            print("Configuração salva.")
             return
-        print("Testando a chave...")
-        try:
-            from google import genai
-            genai.Client(api_key=chave).models.get(model=cfg.get("gemini_modelo") or rm.MODELO_PADRAO)
-            print("Chave válida.")
-        except Exception as e:
-            print(f"ATENÇÃO: o teste falhou ({str(e).splitlines()[0][:150]}).")
-            if perguntar("Guardar a chave mesmo assim? [s/N] ").lower() not in ("s", "sim"):
-                return
-        cfg["gemini_chave"] = chave
-    elif op == "M":
-        modelo = perguntar(f"Nome do modelo (Enter = {rm.MODELO_PADRAO}): ")
-        cfg["gemini_modelo"] = modelo or rm.MODELO_PADRAO
-    elif op == "R":
-        cfg.pop("gemini_chave", None)
-        print("Chave removida.")
-    else:
-        return
-    salvar_config(cfg)
-    print("Configuração salva.")
 
 
 # ----------------------------------------------------------------------------- texto
@@ -480,6 +493,15 @@ def ler_laudos(page):
     return page.evaluate(JS_LAUDOS, TABELA_LAUDOS) or []
 
 
+def e_laudo(l):
+    """O Galileu mostra o laudo como tipo "LAUDO" ou, recém-gerado (antes do anexo), "GERADO".
+    Ficam de fora erratas, ofícios e outros documentos."""
+    tipo = l["tipo"].upper()
+    if re.search(r"ERRATA|OF[IÍ]CIO|INFORMA|DESPACHO|COMPLEMENT|CERTID", tipo):
+        return False
+    return tipo in ("LAUDO", "GERADO") or bool(numero_laudo_sistema(l["numero"]))
+
+
 def mensagens_erro(page):
     return page.evaluate("""() => [...document.querySelectorAll(
         '.ui-messages-error, .ui-growl-message-error, .ui-message-error')]
@@ -529,7 +551,7 @@ def requisicoes_locais(linha, pastas_caso):
 
 
 def revisar_material(pdf, reqs, origem, evidencias, revisor):
-    """Devolve o dict do Gemini (ou None se a revisão estiver desligada)."""
+    """Devolve o dict do Llama (ou None se a revisão estiver desligada)."""
     if revisor is None:
         return None
     try:
@@ -561,7 +583,7 @@ def processar(page, linha, pdfs, pdfs_por_numero, pastas_caso, revisor, args):
 
     botao_linha(page, linha["ri"], "cmdLaudo").click()
     esperar_ajax(page)
-    laudos = [l for l in ler_laudos(page) if l["tipo"].upper() == "LAUDO"]
+    laudos = [l for l in ler_laudos(page) if e_laudo(l)]
     if not laudos:
         return "SEM LAUDO NO SISTEMA", "nenhum laudo gerado no Galileu (use \"Incluir Laudo\" manualmente)", "", "", None
     pendentes = [l for l in laudos if "PENDENTE" in l["situacao"].upper()]
@@ -722,7 +744,7 @@ def main():
     ap.add_argument("--enviar", action="store_true", help="anexa, salva e assina (sem isto, só confere)")
     ap.add_argument("--confirmar", action="store_true", help="pergunta antes de enviar cada laudo")
     ap.add_argument("--configurar", action="store_true", help="escolhe as pastas onde ficam os laudos assinados")
-    ap.add_argument("--configurar-ia", action="store_true", help="informa a chave do Gemini (revisão do material)")
+    ap.add_argument("--configurar-ia", action="store_true", help="instala/configura o Llama local (revisão do material)")
     ap.add_argument("--sem-revisao", action="store_true", help="não faz a revisão do material nesta execução")
     ap.add_argument("--pasta", type=Path, action="append",
                     help="pasta com os laudos assinados, só nesta execução (pode repetir)")
@@ -750,17 +772,17 @@ def main():
         sys.exit("Nenhuma das pastas configuradas existe. Use a opção \"Configurar pastas\".")
 
     revisor = None
-    chave = chave_gemini(cfg)
     if args.sem_revisao:
         print("Revisão do material: DESLIGADA nesta execução.")
-    elif not chave:
-        print("Revisão do material: DESLIGADA (sem chave do Gemini; configure no menu).")
+    elif not cfg.get("revisao_material", True):
+        print("Revisão do material: DESLIGADA (ligue no menu, opção 5).")
     else:
         try:
-            revisor = rm.Revisor(chave, cfg.get("gemini_modelo"))
-            print(f"Revisão do material: LIGADA (Gemini {revisor.modelo}).")
+            revisor = rm.Revisor(modelo_llama(cfg), usar_llama=cfg.get("usar_llama", True))
+            print("Revisão do material: LIGADA (por regras" +
+                  (f"; Llama {revisor.modelo} para requisições fora do padrão)." if revisor.llama else ")."))
         except Exception as e:
-            print(f"Revisão do material: DESLIGADA (erro ao iniciar o Gemini: {str(e).splitlines()[0][:120]}).")
+            print(f"Revisão do material: DESLIGADA ({str(e).splitlines()[0][:150]}).")
 
     print("Procurando os PDFs dos laudos em:")
     for p in pastas:

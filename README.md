@@ -13,14 +13,15 @@ Antes de enviar, o programa **confere se o PDF é do caso certo**. Compara a cap
 
 Se algo não bater, o laudo não é enviado e a divergência entra no relatório final.
 
-**Revisão do material (opcional, com Gemini):** o programa compara o item "Descrição do material examinado" do laudo com quatro fontes:
+**Revisão do material (roda no próprio computador, gratuita):** depois que a capa confere, o programa compara o material do laudo com a requisição:
 
-- a requisição, buscada na pasta do caso ou baixada do Galileu;
-- o cadastro de evidências no Galileu;
-- as fotos do Apêndice Fotográfico.
+- a requisição é buscada na pasta do caso ou baixada do Galileu; se for escaneada, passa por OCR em português (embutido no PyMuPDF);
+- dos dois documentos saem as listas de itens (armas, cartuchos, estojos, projéteis, carregadores) com quantidade e calibre, lidas por regras a partir do modelo do PPe, de ofícios em texto livre e do modelo de laudo do ICRIM;
+- as listas são comparadas e o programa aponta terminologia (ex.: "munições deflagradas" que são estojos; "estojos intactos" que são cartuchos), quantidade, calibre, material diferente e categoria sem foto nas legendas do Apêndice Fotográfico;
+- se a requisição não for lida, usa o cadastro "Evidências/Vestígios" do Galileu;
+- opcionalmente, o **Llama** (modelo `llava-llama3` no **Ollama**, instalado pela opção 5) lê requisições em formato fora do padrão.
 
-Havendo divergência, inclusive de nome (ex.: a autoridade chamou de "cartucho" o que é "estojo"), o laudo não é enviado na hora. No final, o perito decide se envia ou rejeita. Com a revisão ligada, esses dados são enviados ao Gemini (Google).
-
+Havendo divergência, o laudo não é enviado na hora: no final, o perito decide se envia ou rejeita. Nenhum dado sai do computador.
 O login é sempre feito pelo próprio perito na janela do navegador. **O programa não lê nem guarda senhas.**
 
 ## Como usar
@@ -37,6 +38,7 @@ O passo a passo completo está no **[Tutorial](Tutorial%20-%20Envio%20de%20laudo
 
 - Windows 10/11 com Microsoft Edge.
 - Acesso ao Galileu com perfil de perito.
+- Para o Llama (opcional): 16 GB de memória e 9 GB livres no disco.
 - Laudos em PDF assinados digitalmente, com nome `NÚMERO-ANO` (ex.: `118443-2026_assinado.pdf`) e capa no modelo do ICRIM.
 
 ## Estrutura
@@ -46,6 +48,8 @@ O passo a passo completo está no **[Tutorial](Tutorial%20-%20Envio%20de%20laudo
 | `Enviar laudos ao Galileu.bat` | Menu principal |
 | `sistema/instalar.ps1` | Prepara o ambiente (Python 3.12 portátil + playwright + pymupdf) em `%LOCALAPPDATA%\galileu-automacao` |
 | `sistema/enviar_laudos_galileu.py` | Conferência e envio (Playwright + Edge) |
+| `sistema/revisao_material.py` | Revisão do material (OCR + regras; Llama opcional) |
+| `sistema/instalar-llama.ps1` | Instala o Ollama e baixa o modelo `llava-llama3` (opcional) |
 | `Tutorial - Envio de laudos ao Galileu.pdf/.docx` | Manual do usuário |
 
 ## Responsabilidade

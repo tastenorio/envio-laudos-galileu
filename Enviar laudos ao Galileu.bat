@@ -22,7 +22,7 @@ echo   1 - Somente conferir (nao altera nada no Galileu)
 echo   2 - Enviar e assinar, perguntando antes de cada laudo
 echo   3 - Enviar e assinar todos os laudos conferidos
 echo   4 - Configurar as pastas dos laudos assinados
-echo   5 - Configurar a revisao do material (chave do Gemini)
+echo   5 - Configurar a revisao do material (Llama local)
 echo   6 - Reinstalar / atualizar o ambiente
 echo   0 - Sair
 echo.
