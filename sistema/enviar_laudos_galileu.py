@@ -361,16 +361,36 @@ def esperar_ajax(page, extra=0.6):
     time.sleep(extra)
 
 
+def ir_para_painel(page, tentativas=4):
+    """page.goto tolerante: logo após o login o Galileu ainda está redirecionando (net::ERR_ABORTED)."""
+    for i in range(tentativas):
+        try:
+            page.goto(URL_PAINEL)
+            return
+        except PWError as e:
+            if i == tentativas - 1 or "ERR_ABORTED" not in str(e) and "interrupted" not in str(e):
+                raise
+            time.sleep(2)
+            try:
+                page.wait_for_load_state("load", timeout=15000)
+            except PWError:
+                pass
+
+
 def garantir_login(page):
     if "login" in page.url:
         print("\n>>> Faça o login no Galileu na janela do navegador. O programa continua sozinho depois.\n")
         page.wait_for_url(re.compile(r"/pages/"), timeout=0)
-        page.goto(URL_PAINEL)
+        try:
+            page.wait_for_load_state("load", timeout=30000)
+        except PWError:
+            pass
+        ir_para_painel(page)
     page.wait_for_load_state("domcontentloaded")
 
 
 def abrir_andamento(page):
-    page.goto(URL_PAINEL)
+    ir_para_painel(page)
     garantir_login(page)
     # (no navegador, \w não reconhece letras acentuadas: o padrão evita o "ê" de "Ocorrências")
     bloco = page.locator("a.ui-commandlink", has_text=re.compile(r"em\s+Andamento", re.I)).first
