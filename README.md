@@ -24,6 +24,16 @@ Se algo não bater, o laudo não é enviado e a divergência entra no relatório
 Havendo divergência, o laudo não é enviado na hora: no final, o perito decide se envia ou rejeita. Nenhum dado sai do computador.
 O login é sempre feito pelo próprio perito na janela do navegador. **O programa não lê nem guarda senhas.**
 
+**Recebimento de ocorrências (opção 7):** o perito informa os números das ocorrências e o programa, para cada uma:
+
+- em **Ocorrências do Setor**, busca pelo número e **recebe** a solicitação;
+- em **Ocorrências Não Iniciadas**, **inicia a perícia**;
+- baixa o PDF da **requisição** para a pasta do caso (ex.: `...\2026\12-2026\eficiencia\147493\`; a pasta é configurada na opção 8 e pode usar `{ano}` e `{mes}`);
+- na janela **LAUDO**, gera o número do laudo (Incluir Laudo → LAUDO EM BRANCO → GERAR DOCUMENTO);
+- no final, mostra e salva em CSV a lista **ocorrência → nº do laudo**.
+
+Antes de alterar qualquer coisa, o programa mostra o que vai fazer com cada ocorrência e pede confirmação. Etapas já feitas são puladas, então rodar de novo não duplica laudos.
+
 ## Como usar
 
 1. Baixe o ZIP na página **Releases** (ou em *Code → Download ZIP*) e extraia.
@@ -31,6 +41,7 @@ O login é sempre feito pelo próprio perito na janela do navegador. **O program
    - Na primeira vez, ele baixa sozinho um Python portátil e as bibliotecas necessárias (cerca de 85 MB, sem precisar de administrador).
 3. Na opção **4**, informe a pasta onde ficam os laudos assinados.
 4. Use a opção **1** para só conferir, e depois a **2** para enviar confirmando cada laudo.
+5. Para receber ocorrências novas e gerar os números de laudo, use a opção **7**.
 
 O passo a passo completo está no **[Tutorial](Tutorial%20-%20Envio%20de%20laudos%20ao%20Galileu.pdf)**.
 
@@ -48,6 +59,7 @@ O passo a passo completo está no **[Tutorial](Tutorial%20-%20Envio%20de%20laudo
 | `Enviar laudos ao Galileu.bat` | Menu principal |
 | `sistema/instalar.ps1` | Prepara o ambiente (Python 3.12 portátil + playwright + pymupdf) em `%LOCALAPPDATA%\galileu-automacao` |
 | `sistema/enviar_laudos_galileu.py` | Conferência e envio (Playwright + Edge) |
+| `sistema/receber_ocorrencias.py` | Recebe, inicia, baixa a requisição e gera o nº do laudo |
 | `sistema/revisao_material.py` | Revisão do material (OCR + regras; Llama opcional) |
 | `sistema/instalar-llama.ps1` | Instala o Ollama e baixa o modelo `llava-llama3` (opcional) |
 | `Tutorial - Envio de laudos ao Galileu.pdf/.docx` | Manual do usuário |

@@ -24,12 +24,17 @@ echo   3 - Enviar e assinar todos os laudos conferidos
 echo   4 - Configurar as pastas dos laudos assinados
 echo   5 - Configurar a revisao do material (Llama local)
 echo   6 - Reinstalar / atualizar o ambiente
+echo.
+echo   7 - Receber ocorrencias, iniciar e gerar o numero do laudo
+echo   8 - Configurar a pasta das requisicoes baixadas
 echo   0 - Sair
 echo.
-choice /c 1234560 /n /m "Escolha uma opcao: "
+choice /c 123456780 /n /m "Escolha uma opcao: "
 set "OP=%errorlevel%"
 echo.
-if "%OP%"=="7" exit /b 0
+if "%OP%"=="9" exit /b 0
+if "%OP%"=="8" goto configurar_receber
+if "%OP%"=="7" goto receber
 if "%OP%"=="6" goto reinstalar
 if "%OP%"=="5" goto configurar_ia
 if "%OP%"=="4" goto configurar
@@ -52,6 +57,14 @@ goto menu
 
 :configurar_ia
 "%PY%" "%APP%" --configurar-ia
+goto pausa
+
+:receber
+"%PY%" "%~dp0sistema\receber_ocorrencias.py"
+goto pausa
+
+:configurar_receber
+"%PY%" "%~dp0sistema\receber_ocorrencias.py" --configurar
 goto pausa
 
 :reinstalar
