@@ -362,14 +362,18 @@ def esperar_ajax(page, extra=0.6):
 
 
 def ir_para_painel(page, tentativas=4):
-    """page.goto tolerante: logo após o login o Galileu ainda está redirecionando (net::ERR_ABORTED)."""
+    """page.goto tolerante: logo após o login o Galileu ainda está redirecionando (net::ERR_ABORTED)
+    e, às vezes, a página nunca dispara o evento "load" (fica algum recurso pendurado) — por isso
+    espera só o conteúdo (domcontentloaded) e tenta de novo em caso de demora."""
     for i in range(tentativas):
         try:
-            page.goto(URL_PAINEL)
+            page.goto(URL_PAINEL, wait_until="domcontentloaded", timeout=60000)
             return
         except PWError as e:
-            if i == tentativas - 1 or "ERR_ABORTED" not in str(e) and "interrupted" not in str(e):
+            msg = str(e)
+            if i == tentativas - 1 or not any(x in msg for x in ("ERR_ABORTED", "interrupted", "Timeout")):
                 raise
+            print("   (o Galileu está lento para abrir; tentando de novo...)")
             time.sleep(2)
             try:
                 page.wait_for_load_state("load", timeout=15000)
