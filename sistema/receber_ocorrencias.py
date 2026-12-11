@@ -55,9 +55,16 @@ JS_LINHAS = """(t) => {
 
 
 # ----------------------------------------------------------------------------- configuração
+def caminho_valido(modelo):
+    """Só aceita caminho completo (C:\\... ou \\\\servidor\\...). Um texto solto, como uma lista
+    de números colada no lugar errado, viraria uma pasta relativa dentro do programa."""
+    p = Path(modelo)
+    return p.is_absolute() and not re.fullmatch(r"[\d\s,;]+", p.name)
+
+
 def pasta_requisicoes(cfg, ocorrencia, quando=None):
     modelo = cfg.get("pasta_requisicoes")
-    if not modelo:
+    if not modelo or not caminho_valido(modelo):
         return None
     quando = quando or datetime.now()
     return Path(modelo.format(ano=f"{quando:%Y}", mes=f"{quando:%m}")) / ocorrencia
@@ -83,13 +90,19 @@ def configurar(cfg):
     atual = cfg.get("pasta_requisicoes") or sugerir_modelo(cfg)
     if atual:
         print(f"\nAtual/sugerida: {atual}")
-    r = g.perguntar("Caminho (Enter = manter; N = não baixar requisições): ").strip().strip('"')
-    if r.upper() == "N":
-        cfg["pasta_requisicoes"] = ""
-    elif r:
-        cfg["pasta_requisicoes"] = r
-    elif atual:
-        cfg["pasta_requisicoes"] = atual
+    while True:
+        r = g.perguntar("Caminho (Enter = manter; N = não baixar requisições): ").strip().strip('"')
+        if r.upper() == "N":
+            cfg["pasta_requisicoes"] = ""
+        elif r:
+            if not caminho_valido(r):
+                print("   Isso não é um caminho completo de pasta (ex.: C:\\Laudos\\{ano}\\{mes}-{ano}\\eficiencia).")
+                print("   Não cole aqui os números das ocorrências: eles são pedidos depois.")
+                continue
+            cfg["pasta_requisicoes"] = r
+        elif atual:
+            cfg["pasta_requisicoes"] = atual
+        break
     g.salvar_config(cfg)
     exemplo = pasta_requisicoes(cfg, "147493")
     print("Configuração salva." + (f" Exemplo: {exemplo}" if exemplo else " Requisições não serão baixadas."))
@@ -314,7 +327,11 @@ def main():
     if args.configurar:
         configurar(cfg)
         return
-    if "pasta_requisicoes" not in cfg:
+    modelo = cfg.get("pasta_requisicoes")
+    if modelo is None:
+        cfg = configurar(cfg)
+    elif modelo and not caminho_valido(modelo):
+        print(f"\nATENÇÃO: a pasta das requisições configurada não é um caminho completo: {modelo!r}")
         cfg = configurar(cfg)
 
     numeros = ler_numeros(args)
@@ -323,6 +340,7 @@ def main():
     print(f"\nOcorrências: {', '.join(numeros)}")
     exemplo = pasta_requisicoes(cfg, numeros[0])
     print("Requisições em:", exemplo.parent if exemplo else "(não serão baixadas)")
+    print(f"   (configuração: {g.CONFIG} -> {cfg.get('pasta_requisicoes')!r})")
 
     resultados = []
     with sync_playwright() as p:
