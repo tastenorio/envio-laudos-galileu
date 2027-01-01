@@ -27,12 +27,14 @@ echo   6 - Reinstalar / atualizar o ambiente
 echo.
 echo   7 - Receber ocorrencias, iniciar e gerar o numero do laudo
 echo   8 - Configurar a pasta das requisicoes baixadas
+echo   9 - Refazer o protocolo de entrega (material e laudo) para a custodia
 echo   0 - Sair
 echo.
-choice /c 123456780 /n /m "Escolha uma opcao: "
+choice /c 1234567890 /n /m "Escolha uma opcao: "
 set "OP=%errorlevel%"
 echo.
-if "%OP%"=="9" exit /b 0
+if "%OP%"=="10" exit /b 0
+if "%OP%"=="9" goto protocolo
 if "%OP%"=="8" goto configurar_receber
 if "%OP%"=="7" goto receber
 if "%OP%"=="6" goto reinstalar
@@ -65,6 +67,10 @@ goto pausa
 
 :configurar_receber
 "%PY%" "%~dp0sistema\receber_ocorrencias.py" --configurar
+goto pausa
+
+:protocolo
+"%PY%" "%~dp0sistema\protocolo_entrega.py"
 goto pausa
 
 :reinstalar

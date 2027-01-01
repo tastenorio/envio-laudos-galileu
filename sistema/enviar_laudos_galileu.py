@@ -42,6 +42,7 @@ from playwright.sync_api import Error as PWError  # noqa: E402
 from playwright.sync_api import TimeoutError as PWTimeout  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 
+import protocolo_entrega  # noqa: E402
 import revisao_material as rm  # noqa: E402
 
 URL_PAINEL = "https://galileu.ssp.ma.gov.br/pages/cruds/pericia/moduloPerito.faces"
@@ -755,14 +756,15 @@ def revisao_final(page, resultados):
                 raise RuntimeError("o laudo não está mais pendente de assinatura")
             sit, det = enviar_e_conferir(page, laudo, Path(r["pdf"]))
             r["situacao"] = sit
+            r["enviado_em"] = f"{datetime.now():%d/%m/%Y %H:%M}" if sit == "ENVIADO" else ""
             r["detalhe"] = det + " (confirmado na revisão final: " + r["detalhe"].split("; você decide no final: ", 1)[-1] + ")"
         except (PWTimeout, RuntimeError) as e:
             r["situacao"], r["detalhe"] = "ERRO", "na revisão final: " + str(e).splitlines()[0][:250]
         print(f"  -> {r['situacao']}: {r['detalhe']}")
 
 
-def pasta_relatorios():
-    for pasta in (PASTA_PROGRAMA / "Relatorios", BASE_LOCAL / "Relatorios"):
+def pasta_relatorios(nome="Relatorios"):
+    for pasta in (PASTA_PROGRAMA / nome, BASE_LOCAL / nome):
         try:
             pasta.mkdir(parents=True, exist_ok=True)
             teste = pasta / ".teste"
@@ -772,6 +774,20 @@ def pasta_relatorios():
         except OSError:
             continue
     return Path.cwd()
+
+
+def gerar_protocolo(resultados):
+    """Protocolo de entrega (custódia) com os laudos enviados nesta execução. Devolve o PDF ou None."""
+    itens = protocolo_entrega.itens_enviados(resultados)
+    if not itens:
+        return None
+    try:
+        arq = protocolo_entrega.gerar(itens, protocolo_entrega.novo_arquivo(pasta_relatorios("Protocolos")))
+    except Exception as e:  # os laudos já foram enviados: uma falha aqui não pode derrubar o resumo
+        print(f"\nNão consegui gerar o protocolo de entrega ({e}). Use a opção 9 do menu para refazer.")
+        return None
+    print(f"\nProtocolo de entrega ({len(itens)} laudo(s)) salvo em: {arq}")
+    return arq
 
 
 def abrir_navegador(p):
@@ -860,7 +876,8 @@ def main():
                 print(f"      {sit}: {det}")
                 resultados.append({"ocorrencia": linha["ocorrencia"], "caso": linha["caso"], "laudo": laudo,
                                    "situacao": sit, "detalhe": det, "pdf": pdf, "documento": linha["documento"],
-                                   "material": rm.resumo(material), "_material": material})
+                                   "material": rm.resumo(material), "_material": material,
+                                   "enviado_em": f"{datetime.now():%d/%m/%Y %H:%M}" if sit == "ENVIADO" else ""})
             if args.enviar:
                 revisao_final(page, resultados)
         except PWError as e:
@@ -873,7 +890,7 @@ def main():
             except PWError:
                 pass
 
-    campos = ["ocorrencia", "caso", "laudo", "situacao", "detalhe", "material", "pdf", "documento"]
+    campos = ["ocorrencia", "caso", "laudo", "situacao", "detalhe", "material", "pdf", "documento", "enviado_em"]
     arq = pasta_relatorios() / f"envio_{datetime.now():%Y-%m-%d_%Hh%M}.csv"
     with open(arq, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=campos, delimiter=";", extrasaction="ignore")
@@ -890,6 +907,9 @@ def main():
             for r in grupo:
                 print(f"   - ocorrência {r['ocorrencia']} | laudo {r['laudo'] or '-'} | {r['detalhe']}")
     print(f"\nRelatório salvo em: {arq}")
+    protocolo = gerar_protocolo(resultados)
+    if protocolo and perguntar("Abrir o protocolo para imprimir? [s/N] ").lower() in ("s", "sim"):
+        os.startfile(protocolo)
     if resultados and perguntar("Abrir o relatório agora? [s/N] ").lower() in ("s", "sim"):
         os.startfile(arq)
 

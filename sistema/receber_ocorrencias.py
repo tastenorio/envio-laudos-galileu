@@ -315,12 +315,44 @@ def processar(page, n, onde, cfg):
     return l, laudo, req, ", ".join(feito) + (f" ({nota})" if nota else "")
 
 
+class _Fim(Exception):
+    """Encerra o bloco do navegador depois do modo só-requisições."""
+
+
+def baixar_so_requisicoes(page, numeros, cfg):
+    """Só baixa a requisição das ocorrências já em andamento (nada é alterado no Galileu)."""
+    resultados = []
+    for i, n in enumerate(numeros, 1):
+        print(f"\n[{i}/{len(numeros)}] Ocorrência {n}")
+        r = {"ocorrencia": n}
+        try:
+            l = linha_perito(page, "andamento", n)
+            if l is None:
+                r.update(situacao="NÃO ENCONTRADA", detalhe="não está em Ocorrências em Andamento (nada feito)")
+            else:
+                r.update({k: l.get(k, "") for k in ("caso", "documento", "envolvido")})
+                pasta = pasta_requisicoes(cfg, n)
+                if tem_requisicao(pasta):
+                    r.update(situacao="OK", requisicao="já estava na pasta", detalhe="requisição já estava na pasta")
+                else:
+                    _, arq = g.ler_dados_solicitacao(page, l["ri"], baixar_em=pasta)
+                    r.update(situacao="OK" if arq else "ERRO", requisicao=str(arq or ""),
+                             detalhe="requisição baixada" if arq else "o Galileu não entregou o PDF da requisição")
+        except (PWTimeout, RuntimeError) as e:
+            r.update(situacao="ERRO", detalhe=str(e).splitlines()[0][:300])
+        print(f"      {r['situacao']}: {r.get('requisicao') or r['detalhe']}")
+        resultados.append(r)
+    return resultados
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("numeros", nargs="*", help="números das ocorrências")
     ap.add_argument("--arquivo", help="arquivo de texto com os números")
     ap.add_argument("--simular", action="store_true", help="só mostra o que seria feito")
     ap.add_argument("--configurar", action="store_true", help="pasta onde salvar as requisições")
+    ap.add_argument("--so-requisicoes", action="store_true",
+                    help="só baixa as requisições que faltam das ocorrências em andamento (não altera o Galileu)")
     args = ap.parse_args()
 
     cfg = g.ler_config()
@@ -348,6 +380,11 @@ def main():
         ctx.set_default_timeout(30000)
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         try:
+            if args.so_requisicoes:
+                if exemplo is None:
+                    sys.exit("A pasta das requisições não está configurada (opção 8).")
+                resultados = baixar_so_requisicoes(page, numeros, cfg)
+                raise _Fim
             print("\nVerificando onde está cada ocorrência (nada é alterado nesta etapa)...")
             estado = levantar(page, numeros)
             print("\n================ O QUE SERÁ FEITO ================")
@@ -379,6 +416,8 @@ def main():
                             r.update(situacao="ERRO", detalhe=str(e).splitlines()[0][:300])
                     print(f"      {r['situacao']}: {r.get('laudo', '')} {r.get('detalhe', '')}".rstrip())
                     resultados.append(r)
+        except _Fim:
+            pass
         except PWError as e:
             if not resultados and "closed" in str(e).lower():
                 sys.exit("\nA janela do navegador foi fechada antes do fim.")

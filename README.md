@@ -34,6 +34,8 @@ O login é sempre feito pelo próprio perito na janela do navegador. **O program
 
 Antes de alterar qualquer coisa, o programa mostra o que vai fazer com cada ocorrência e pede confirmação. Etapas já feitas são puladas, então rodar de novo não duplica laudos.
 
+**Protocolo de entrega (automático; opção 9 para refazer):** no fim de cada envio, o programa gera um PDF em A4 paisagem com os laudos enviados: nº do laudo, ocorrência, destino (unidade requisitante), data de envio e espaço para a data de recebimento e a assinatura do setor de custódia. Os arquivos ficam na pasta `Protocolos`. A opção 9 refaz o protocolo de envios anteriores e pode juntar vários em uma só lista.
+
 ## Como usar
 
 1. Baixe o ZIP na página **Releases** (ou em *Code → Download ZIP*) e extraia.
@@ -42,6 +44,7 @@ Antes de alterar qualquer coisa, o programa mostra o que vai fazer com cada ocor
 3. Na opção **4**, informe a pasta onde ficam os laudos assinados.
 4. Use a opção **1** para só conferir, e depois a **2** para enviar confirmando cada laudo.
 5. Para receber ocorrências novas e gerar os números de laudo, use a opção **7**.
+6. Depois do envio, imprima o protocolo de entrega para a custódia (opção **9** para refazer ou juntar envios).
 
 O passo a passo completo está no **[Tutorial](Tutorial%20-%20Envio%20de%20laudos%20ao%20Galileu.pdf)**.
 
@@ -60,6 +63,7 @@ O passo a passo completo está no **[Tutorial](Tutorial%20-%20Envio%20de%20laudo
 | `sistema/instalar.ps1` | Prepara o ambiente (Python 3.12 portátil + playwright + pymupdf) em `%LOCALAPPDATA%\galileu-automacao` |
 | `sistema/enviar_laudos_galileu.py` | Conferência e envio (Playwright + Edge) |
 | `sistema/receber_ocorrencias.py` | Recebe, inicia, baixa a requisição e gera o nº do laudo |
+| `sistema/protocolo_entrega.py` | Protocolo de entrega do material e laudo à custódia (PDF) |
 | `sistema/revisao_material.py` | Revisão do material (OCR + regras; Llama opcional) |
 | `sistema/instalar-llama.ps1` | Instala o Ollama e baixa o modelo `llava-llama3` (opcional) |
 | `Tutorial - Envio de laudos ao Galileu.pdf/.docx` | Manual do usuário |
