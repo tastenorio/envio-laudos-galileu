@@ -109,6 +109,20 @@ def configurar(cfg):
     return cfg
 
 
+def oferecer_pasta(cfg):
+    """Configuração gravada como "não baixar": avisa e oferece a pasta sugerida (antes passava em silêncio)."""
+    print("\nATENÇÃO: o programa está configurado para NÃO baixar as requisições.")
+    sugestao = sugerir_modelo(cfg)
+    if not sugestao:
+        print("   Para baixar, informe a pasta na opção 8 do menu.")
+        return cfg
+    print(f"   Pasta sugerida: {sugestao}")
+    if g.perguntar("Baixar as requisições nessa pasta, agora e nas próximas vezes? [s/N] ").lower() in ("s", "sim"):
+        cfg["pasta_requisicoes"] = sugestao
+        g.salvar_config(cfg)
+    return cfg
+
+
 def ler_numeros(args):
     texto = " ".join(args.numeros)
     if args.arquivo:
@@ -250,7 +264,9 @@ def finalizar(page, ocorrencia, pasta, gerar=True):
     if l is None:
         raise RuntimeError("não apareceu em Ocorrências em Andamento")
     req, nota = "", []
-    if pasta is not None:
+    if pasta is None:
+        nota.append("requisição NÃO baixada: pasta não configurada, use a opção 8")
+    else:
         if tem_requisicao(pasta):
             req = "já estava na pasta"
         else:
@@ -365,6 +381,8 @@ def main():
     elif modelo and not caminho_valido(modelo):
         print(f"\nATENÇÃO: a pasta das requisições configurada não é um caminho completo: {modelo!r}")
         cfg = configurar(cfg)
+    elif not modelo:
+        cfg = oferecer_pasta(cfg)
 
     numeros = ler_numeros(args)
     if not numeros:
@@ -441,6 +459,9 @@ def main():
     for r in resultados:
         print(f"  {r['ocorrencia']}  ->  {r.get('laudo') or '-':<20} {r['situacao']}"
               + (f"  ({r['detalhe']})" if r["situacao"] != "OK" else ""))
+    sem_req = [r["ocorrencia"] for r in resultados if r["situacao"] == "OK" and not r.get("requisicao")]
+    if sem_req:
+        print(f"\nATENÇÃO: requisição NÃO baixada em {len(sem_req)} ocorrência(s): {', '.join(sem_req)}")
     print(f"\nRelatório salvo em: {arq}")
     if g.perguntar("Abrir o relatório agora? [s/N] ").lower() in ("s", "sim"):
         import os
